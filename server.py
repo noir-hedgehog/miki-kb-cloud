@@ -5,11 +5,13 @@
 - 只保留 B站链接：视频用 player.bilibili.com 外链播放器，点击时间戳按 &t=秒 定位
 - 字幕/说话人/总结全在 SQLite；前台改字幕、改说话人即时落库，并记审计
 - POST /api/sync/apply 接收本地同步包（Bearer token），增量入库；云端改过的内容不会被覆盖
+- GET  /api/sync/edits 导出人工修改记录（Bearer token）：审计流水 + 已校对字幕的
+  「识别原文 → 现在文字」+ 已改的说话人映射，供本地做 diff 分析、回灌纠错表/热词
 
 启动:
     python server.py --port 8080 --db data/kb.sqlite3
 环境变量:
-    KB_SYNC_TOKEN   设置后 /api/sync/apply 必须带 Bearer token
+    KB_SYNC_TOKEN   设置后 /api/sync/apply、/api/sync/edits 必须带 Bearer token
     KB_READONLY=1   只读模式（禁用一切写接口）
 """
 import argparse
@@ -111,6 +113,40 @@ def list_payload(c, q="", date="", limit=200, offset=0):
         " ORDER BY date DESC").fetchall()]
     return {"total": total, "videos": vids, "stats": stats, "dates": dates,
             "updated_at": dbmod.get_meta(c, "last_import")}
+
+
+def edits_payload(c, since="", limit=2000, kind=""):
+    """导出人工修改记录（给本地做 diff 分析 / 提炼词库用，需要 Bearer token）。
+
+    三部分：
+      edits              —— 编辑审计流水（每次改都记了 old_value/new_value）
+      edited_segments    —— 当前所有 edited=1 字幕的「识别原文 raw → 现在文字」
+      edited_speakers    —— 当前所有 edited=1 的说话人映射
+    """
+    where, args = [], []
+    if since:
+        where.append("at > ?")
+        args.append(since)
+    if kind:
+        where.append("field LIKE ?")
+        args.append(kind + "%")
+    sql = ("SELECT id, at, video_id, seq, field, old_value, new_value, client"
+           " FROM edits")
+    if where:
+        sql += " WHERE " + " AND ".join(where)
+    sql += " ORDER BY id ASC LIMIT ?"
+    edits = [dict(r) for r in c.execute(sql, args + [limit])]
+    segs = [dict(r) for r in c.execute(
+        "SELECT video_id, seq, raw, text, updated_at FROM segments"
+        " WHERE edited=1 AND raw IS NOT NULL AND length(raw)>0 AND raw<>text"
+        " ORDER BY video_id, seq")]
+    maps = [dict(r) for r in c.execute(
+        "SELECT vs.video_id, vs.spk, s.name FROM video_speakers vs"
+        " JOIN speakers s ON s.id=vs.speaker_id WHERE vs.edited=1"
+        " ORDER BY vs.video_id, vs.spk")]
+    last = c.execute("SELECT MAX(at) AS at FROM edits").fetchone()["at"]
+    return {"ok": True, "last_at": last, "count": len(edits),
+            "edits": edits, "edited_segments": segs, "edited_speakers": maps}
 
 
 # --------------------------------------------------------------------------- #
@@ -610,6 +646,19 @@ class Handler(BaseHTTPRequestHandler):
             c = conn()
             try:
                 return self._json({"ok": True, **list_payload(c, limit=0)["stats"]})
+            finally:
+                c.close()
+
+        if path == "/api/sync/edits":
+            if not self._authorized():
+                return self._json({"ok": False, "error": "token 不正确"}, 401)
+            c = conn()
+            try:
+                return self._json(edits_payload(
+                    c,
+                    since=(qs.get("since") or [""])[0],
+                    limit=min(int((qs.get("limit") or ["2000"])[0]), 20000),
+                    kind=(qs.get("kind") or [""])[0]))
             finally:
                 c.close()
 

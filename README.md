@@ -142,6 +142,24 @@ kb.example.com {
 | POST | `/api/v/<id>/replace` `{find,repl}` | 批量替换 |
 | POST | `/api/speakers` `{name,seed?,avatar?}` | 新建说话人 |
 | POST | `/api/sync/apply` | 接收同步包（Bearer token），增量入库 |
+| GET | `/api/sync/edits?since=&limit=&kind=` | 导出人工修改记录（Bearer token）：审计流水 + 已校对字幕的「识别原文→现在文字」+ 已改说话人映射 |
+
+### 边校对边攒词库（人工 diff → 热词）
+
+线上每次改字幕都会写进 `edits` 表（`old_value`/`new_value`），`segments.raw` 还保留着 ASR 原始文本。
+本地可以定期把这些 diff 拉回来，提炼成「识别误听 → 正确写法」的候选词条：
+
+```bash
+# 拉取 + 分析（写 cloud/data/edits/edits_*.json 和 pipeline/corrections_candidates.json）
+python ../pipeline/pull_edits.py --all
+
+# 把出现 ≥2 次的候选并进纠错表；把短词候选追加到 pipeline/hotwords.txt（下次转写解码时生效）
+python ../pipeline/pull_edits.py --all --apply --apply-hotwords
+
+# 再回刷存量转写稿（不重新识别），然后重新同步云端
+python ../pipeline/fix_transcripts.py
+python sync_package.py --kb ../knowledge-base
+```
 
 环境变量：
 
@@ -149,7 +167,7 @@ kb.example.com {
 |---|---|
 | `KB_DB` | 数据库路径（默认 `data/kb.sqlite3`） |
 | `KB_SITE_TITLE` | 站点标题（默认「录播知识库」） |
-| `KB_SYNC_TOKEN` | 设置后 `/api/sync/apply` 必须带 Bearer token |
+| `KB_SYNC_TOKEN` | 设置后 `/api/sync/apply`、`/api/sync/edits` 必须带 Bearer token |
 | `KB_READONLY=1` | 只读模式，禁用所有写接口 |
 | `KB_CLIENT_TAG` | 写进审计日志的客户端标记 |
 

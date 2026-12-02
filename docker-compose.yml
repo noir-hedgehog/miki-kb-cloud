@@ -1,0 +1,35 @@
+services:
+  kb-cloud:
+    build: .
+    container_name: miki-kb-cloud
+    restart: unless-stopped
+    ports:
+      - "8080:8080"
+    environment:
+      # 同步推送时校验的 token，务必改成自己的强口令
+      KB_SYNC_TOKEN: "${KB_SYNC_TOKEN:-}"
+      # 想临时冻结所有在线修改就设成 1
+      KB_READONLY: "${KB_READONLY:-0}"
+      TZ: Asia/Shanghai
+    volumes:
+      - ./data:/data
+    healthcheck:
+      test: ["CMD", "python", "-c",
+             "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8080/api/stats',timeout=4).status==200 else 1)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+
+  # 可选：用 Caddy 自动配 HTTPS（把 kb.example.com 换成你的域名）
+  # caddy:
+  #   image: caddy:2
+  #   restart: unless-stopped
+  #   ports: ["80:80", "443:443"]
+  #   volumes:
+  #     - ./Caddyfile:/etc/caddy/Caddyfile:ro
+  #     - caddy_data:/data
+  #     - caddy_config:/config
+
+# volumes:
+#   caddy_data:
+#   caddy_config:

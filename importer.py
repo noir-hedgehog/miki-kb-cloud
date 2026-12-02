@@ -99,9 +99,13 @@ def load_bundle(kb_dir, vids=None, with_summary=True):
             "raw": s.get("raw"),
             "spk": str(s.get("spk")) if s.get("spk") is not None else None,
         } for i, s in enumerate(segs))
+        has_spk = any(s.get("spk") is not None for s in segs)
         for spk, name in (sp_map.get(vid) or {}).items():
             key = str(spk)
-            if key in ("?", "", "None"):   # "?" = 没有分离数据，整场一个说话人
+            # "?" 是本地约定：没有分离数据时「整场一个说话人」的默认映射键，
+            # 云端这类视频的字幕 spk 是 NULL，对应映射键用空串。
+            # 但如果视频本身有分离结果，? 可能是分离器给出的真实标签，保留原样。
+            if key in ("?", "", "None") and not has_spk:
                 key = ""
             bundle["video_speakers"].append(
                 {"video_id": vid, "spk": key, "speaker_name": name})

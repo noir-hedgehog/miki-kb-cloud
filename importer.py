@@ -100,8 +100,11 @@ def load_bundle(kb_dir, vids=None, with_summary=True):
             "spk": str(s.get("spk")) if s.get("spk") is not None else None,
         } for i, s in enumerate(segs))
         for spk, name in (sp_map.get(vid) or {}).items():
+            key = str(spk)
+            if key in ("?", "", "None"):   # "?" = 没有分离数据，整场一个说话人
+                key = ""
             bundle["video_speakers"].append(
-                {"video_id": vid, "spk": str(spk), "speaker_name": name})
+                {"video_id": vid, "spk": key, "speaker_name": name})
             speakers.setdefault(name, {"name": name, "seed": name, "avatar": None})
 
     bundle["speakers"] = list(speakers.values())
@@ -177,6 +180,17 @@ def apply_bundle(conn, bundle, protect_edits=True):
             " speaker_id=excluded.speaker_id, updated_at=excluded.updated_at",
             (m["video_id"], m["spk"], sid, ts))
         stats["video_speakers"] += 1
+
+    # 清掉本地已删除的映射（例如把「整场都标成弥希Miki」改成「只标主导者」后，
+    # 其余标签不再出现在同步包里）。只删自动生成的行，云上人工改过的保留。
+    keep = {}
+    for m in bundle.get("video_speakers") or []:
+        keep.setdefault(m["video_id"], set()).add(m["spk"])
+    for vid, keys in keep.items():
+        q = ("DELETE FROM video_speakers WHERE video_id=? AND edited=0"
+             " AND spk NOT IN (%s)" % ",".join("?" * len(keys)))
+        cur = conn.execute(q, (vid, *sorted(keys)))
+        stats["video_speakers_deleted"] = stats.get("video_speakers_deleted", 0) + cur.rowcount
 
     conn.commit()
     return stats

@@ -39,6 +39,10 @@ KB_SYNC_TOKEN='换成你的口令' python server.py --port 8080 --db data/kb.sql
   - 点时间戳 → 播放器按 `t=` 重新加载到该时间点（外链播放器不能无缝 seek，属预期）
   - 点某行文字 → 就地编辑，`Ctrl+Enter` 保存（写库）
   - 点说话人 → 选已有说话人 / 新建（像素头像按名字自动生成，同名同头像）
+  - 左侧说话人条（chip）和右侧每行头像**用同一套映射和同一个配色**：点 chip 筛选该说话人的字幕，
+    点 chip 上的 ✎ 直接给这个标签改名/指定说话人
+  - 头像颜色按「本视频里出现的说话人顺序」用黄金角均匀分配，不同说话人不会撞色；
+    两个标签映射到同一个名字时共用同一个头像和颜色
   - 「在B站打开当前时间点 ↗」「复制当前时间点」按当前秒数生成链接
 
 ### 文件版知识库格式
@@ -78,6 +82,9 @@ python sync_package.py --kb /path/to/knowledge-base --push https://你的域名 
 ```
 
 - 「需要同步」按每个视频 `transcript*.json` / `summary.md` 的 mtime+size 指纹判断，没变就不发包
+- **云端人工校对过的内容优先**：`edited=1` 的字幕、说话人映射在收到同步包时整条跳过，不会被覆盖；
+  说话人映射的「删除」也只会清理 `edited=0` 的自动行（本地不再出现的标签），人工指定的保留。
+  映射有增删时用 `--all` 发一次全量包，云端才能对比出哪些标签已删除。
 - 同步包同时落盘到 `data/outbox/sync_<时间>.json`；云端也可手工收包：`POST /api/sync/apply`（`Authorization: Bearer <token>`，body 即同步包）
 - 部署后把地址和 token 写进 `data/sync_target.json`，以后 `python sync_package.py --kb ...` 不带参数就会自动推：
 

@@ -273,6 +273,8 @@ border-bottom:1px solid rgba(42,51,66,.6);align-items:start}
 border-radius:999px;cursor:pointer;font-size:12px;background:var(--panel2)}
 .chip.on{border-color:var(--acc);color:var(--acc)}
 .chip .n{color:var(--dim)}
+.chip .ren{opacity:.45;font-size:11px;padding-left:2px}
+.chip .ren:hover{opacity:1;color:var(--acc)}
 .spklist{display:flex;flex-direction:column;gap:6px;max-height:50vh;overflow:auto;padding:4px 0}
 .spkrow{display:flex;align-items:center;gap:10px;padding:8px 10px;border:1px solid var(--line);
 border-radius:10px;cursor:pointer;background:var(--panel2)}
@@ -329,11 +331,14 @@ function esc(s){return String(s==null?'':s).replace(/&/g,'&amp;').replace(/</g,'
 function toast(msg,err){const t=$('#toast');t.textContent=msg;t.className='toast on'+(err?' err':'');
   clearTimeout(t._t);t._t=setTimeout(()=>t.className='toast',2200);}
 function withT(u,t){if(!u)return u;return u+(u.includes('?')?'&':'?')+'t='+Math.floor(t);}
-/* 像素头像（与本地看板同算法，保证同一位说话人长相一致） */
+/* 像素头像：图案由名字/标签哈希决定（同一个说话人长相永远一致）；
+   色相按「本视频里出现的说话人顺序」用黄金角均匀分配，保证不同说话人不撞色。
+   已命名的两个标签如果映射到同一个人，共享同一个头像和颜色。 */
 function hashStr(s){let h=2166136261>>>0;for(let i=0;i<s.length;i++){h^=s.charCodeAt(i);h=Math.imul(h,16777619)>>>0;}return h>>>0;}
-function svgAva(seed,size){
-  const h=hashStr(seed||'x'),hue=h%360;
-  const fg='hsl('+hue+' 72% 62%)',fg2='hsl('+((hue+28)%360)+' 70% 48%)',bg='hsl('+hue+' 30% 16%)';
+function hueOf(i){return (i*137.508+14)%360;}
+function svgAvaSeed(seed,hue,size){
+  const h=hashStr(seed||'x');
+  const fg='hsl('+hue+' 70% 62%)',fg2='hsl('+((hue+24)%360)+' 68% 47%)',bg='hsl('+hue+' 26% 15%)';
   let bits=h||1,out='<rect width="5" height="5" fill="'+bg+'"/>';
   for(let y=0;y<5;y++)for(let x=0;x<3;x++){bits=(Math.imul(bits,1103515245)+12345)>>>0;
     if((bits>>>15)&1){const c=((x+y)%2)?fg2:fg;
@@ -341,10 +346,35 @@ function svgAva(seed,size){
       if(x!==2)out+='<rect x="'+(4-x)+'" y="'+y+'" width="1" height="1" fill="'+c+'"/>';}}
   return '<svg class="ava" width="'+size+'" height="'+size+'" viewBox="0 0 5 5" shape-rendering="crispEdges">'+out+'</svg>';
 }
+function svgAva(seed,size){return svgAvaSeed(seed,hashStr(seed||'x')%360,size);}
+function spkKey(spk){return (spk===null||spk===undefined)?'':String(spk);}
+let SPKORDER=[], SPKHUE={};
+function buildSpkColors(){
+  const labels=[...new Set(SEGS.map(s=>spkKey(s.spk)))];
+  const named=[],unnamed=[];
+  labels.forEach(k=>{const mp=SPKMAP[k];(mp&&mp.name?named:unnamed).push(k);});
+  named.sort((a,b)=>SPKMAP[a].name.localeCompare(SPKMAP[b].name,'zh'));
+  unnamed.sort((a,b)=>a.localeCompare(b,undefined,{numeric:true}));
+  SPKORDER=named.concat(unnamed);
+  SPKHUE={};let i=0;
+  SPKORDER.forEach(k=>{const ck=spkColorKey(k);
+    if(!(ck in SPKHUE)){SPKHUE[ck]=hueOf(i);i++;}});
+}
+function spkColorKey(k){const mp=SPKMAP[k];return (mp&&mp.name)?'n:'+mp.name:'l:'+k;}
+function spkHue(k){const ck=spkColorKey(k);
+  return (ck in SPKHUE)?SPKHUE[ck]:(hashStr(k||'x')%360);}
+function spkName(k){const mp=SPKMAP[k];return (mp&&mp.name)?mp.name:(k?('说话人'+k):'未分离');}
+function spkAva(k,size){
+  const mp=SPKMAP[k];
+  if(mp&&mp.avatar)return '<img class="ava" width="'+size+'" height="'+size+'" src="'+mp.avatar+'">';
+  return svgAvaSeed((mp&&mp.seed)?mp.seed:(k||'spk'),spkHue(k),size);
+}
 function regByName(n){return REG.find(x=>x.name===n);}
-function avaByName(n,size){const e=regByName(n);
+function avaByName(n,size){
+  const e=regByName(n),idx=REG.findIndex(x=>x.name===n);
   if(e&&e.avatar)return '<img class="ava" width="'+size+'" height="'+size+'" src="'+e.avatar+'">';
-  return svgAva(e?e.seed:(n||'spk'),size);}
+  return svgAvaSeed(e?e.seed:(n||'spk'),idx>=0?hueOf(idx):(hashStr(n||'x')%360),size);
+}
 function spkLabel(spk){return spk?'说话人'+spk:'未分离';}
 
 async function load(){
@@ -359,16 +389,19 @@ async function load(){
   $('#bililink').href=v.bili_page_url||('https://www.bilibili.com/video/'+(v.bvid||''));
   $('#summary').textContent=v.summary||'（这个视频还没有总结）';
   $('#bili').src=v.bili_embed||('https://player.bilibili.com/player.html?bvid='+(v.bvid||'')+'&page='+(v.page||1)+'&autoplay=0');
-  buildChips();buildSpeakers();render();
+  buildSpkColors();buildChips();buildSpeakers();render();
 }
 function buildChips(){
-  const counts={};SEGS.forEach(s=>{counts[s.spk||'']=(counts[s.spk||'']||0)+1});
-  const keys=Object.keys(counts).sort();
+  if(!SPKORDER.length)buildSpkColors();
+  const counts={};SEGS.forEach(s=>{const k=spkKey(s.spk);counts[k]=(counts[k]||0)+1});
+  const keys=SPKORDER.filter(k=>(k in counts));
+  Object.keys(counts).forEach(k=>{if(keys.indexOf(k)<0)keys.push(k);});
   $('#chips').innerHTML=keys.map(k=>{
-    const mp=SPKMAP[k],label=k?spkLabel(k):'未分离',nm=mp?mp.name:'';
-    return '<span class="chip'+(FILTER===k?' on':'')+'" onclick="setFilter(\''+k+'\')">'
-      +avaByName(nm||label,18)+'<span>'+esc(nm||label)+'</span>'
-      +'<span class="n">'+counts[k]+'</span></span>';
+    return '<span class="chip'+(FILTER===k?' on':'')+'" onclick="setFilter(\''+k+'\')"'
+      +' title="点击筛选该说话人的字幕；点 ✎ 改名">'
+      +spkAva(k,18)+'<span>'+esc(spkName(k))+'</span>'
+      +'<span class="n">'+counts[k]+'</span>'
+      +'<span class="ren" onclick="event.stopPropagation();pickSpk(\''+k+'\')">✎</span></span>';
   }).join('');
   const names=new Set();SEGS.forEach(s=>{if(s.speaker)names.add(s.speaker)});
   $('#spkfilter').innerHTML='<option value="">全部说话人</option>'
@@ -378,16 +411,16 @@ function setFilter(k){FILTER=(FILTER===k?'':k);buildChips();render();}
 function render(){
   let list=SEGS;
   if(FILTER.startsWith('name:'))list=list.filter(s=>s.speaker===FILTER.slice(5));
-  else if(FILTER)list=list.filter(s=>(s.spk||'')===FILTER);
+  else if(FILTER)list=list.filter(s=>spkKey(s.spk)===FILTER);
   const q=$('#search').value.trim();
   if(q)list=list.filter(s=>s.text.includes(q));
   if(!list.length){$('#segs').innerHTML='<div class="wrap muted">没有匹配的字幕</div>';return;}
   $('#segs').innerHTML=list.map(s=>{
-    const nm=s.speaker;
+    const k=spkKey(s.spk);
     return '<div class="seg" data-seq="'+s.seq+'">'
       +'<div class="t" onclick="seek('+s.start+')">'+fmt(s.start)+'</div>'
-      +'<div class="who" onclick="pickSpk(\''+(s.spk||'')+'\')">'
-      +avaByName(nm,18)+'<span>'+esc(nm||spkLabel(s.spk))+'</span></div>'
+      +'<div class="who" onclick="pickSpk(\''+k+'\')">'
+      +spkAva(k,18)+'<span>'+esc(spkName(k))+'</span></div>'
       +'<div class="tx" onclick="editSeg('+s.seq+')">'+esc(s.text)+'</div></div>';
   }).join('');
 }
@@ -448,7 +481,7 @@ async function assignSpk(name){
   SPKMAP[PENDING]={name,seed:name,avatar:null};
   SEGS.forEach(s=>{if((s.spk||'')===PENDING)s.speaker=name;});
   if(!REG.find(x=>x.name===name))REG.push({name,seed:name,avatar:null});
-  closeSpk();buildChips();render();toast('说话人已保存：'+name);
+  closeSpk();buildSpkColors();buildChips();render();toast('说话人已保存：'+name);
 }
 function closeSpk(){$('#spkmodal').classList.remove('on');PENDING=null;}
 function buildSpeakers(){/* 预留：把视频的 spk 映射表展示在左侧时用 */}

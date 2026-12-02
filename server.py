@@ -587,7 +587,14 @@ class Handler(BaseHTTPRequestHandler):
         if not SYNC_TOKEN:
             return True
         got = (self.headers.get("Authorization") or "").replace("Bearer ", "").strip()
-        return got == SYNC_TOKEN
+        if got == SYNC_TOKEN:
+            return True
+        # 备用口令位置：反代（如 Caddy basic_auth）已经占用 Authorization 时，
+        # 可用 X-Sync-Token 头或 ?token= 查询参数传同步口令。
+        if (self.headers.get("X-Sync-Token") or "").strip() == SYNC_TOKEN:
+            return True
+        q = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+        return (q.get("token") or [""])[0] == SYNC_TOKEN
 
     # --- GET ---
     def do_GET(self):

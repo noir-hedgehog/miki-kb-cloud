@@ -153,6 +153,10 @@ kb.example.com {
 # 拉取 + 分析（写 cloud/data/edits/edits_*.json 和 pipeline/corrections_candidates.json）
 python ../pipeline/pull_edits.py --all
 
+# 站点在 basic_auth 反代后面时（Authorization 头被反代占用），用 --basic 过反代，
+# 同步口令改走 ?token= 查询参数：
+python ../pipeline/pull_edits.py --all --basic 'user:pass'
+
 # 把出现 ≥2 次的候选并进纠错表；把短词候选追加到 pipeline/hotwords.txt（下次转写解码时生效）
 python ../pipeline/pull_edits.py --all --apply --apply-hotwords
 
@@ -160,6 +164,9 @@ python ../pipeline/pull_edits.py --all --apply --apply-hotwords
 python ../pipeline/fix_transcripts.py
 python sync_package.py --kb ../knowledge-base
 ```
+
+同步口令在 `/api/sync/apply`、`/api/sync/edits` 上支持三种位置：`Authorization: Bearer <token>`、
+`X-Sync-Token: <token>`、`?token=<token>`（后两种用于反代已占用 Authorization 头的场景）。
 
 环境变量：
 
